@@ -1,0 +1,2 @@
+Real GD assets imported here by tools/import_gd_assets.py are git-ignored.
+Run: python3 tools/import_gd_assets.py ~/assets

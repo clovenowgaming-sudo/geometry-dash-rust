@@ -1,0 +1,6 @@
+[package]
+name = "neondash-core"
+version = "0.1.0"
+edition = "2021"
+description = "Pure gameplay core for Neon Dash (Geometry Dash remake in Rust): 9 gamemodes, physics, levels. No rendering dependencies."
+license = "MIT"

@@ -1,0 +1,22 @@
+[package]
+name = "neondash"
+version = "0.1.0"
+edition = "2021"
+description = "Neon Dash - Geometry Dash remake in Rust (macroquad). Windows + Android."
+license = "MIT"
+
+[dependencies]
+macroquad = "0.4"
+neondash-core = { path = "../core" }
+
+# cargo-quad-apk (Android) - lihat https://macroquad.rs/articles/android
+[package.metadata.android]
+package = "com.neondash.rustgame"
+build_targets = ["aarch64-linux-android"]
+assets = "assets/"
+version_code = 1
+version_name = "0.1.0"
+
+[package.metadata.android.activity_attributes]
+"android:exported" = "true"
+"android:screenOrientation" = "userLandscape"

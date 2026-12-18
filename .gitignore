@@ -1,0 +1,7 @@
+target/
+.neondash_save.txt
+
+# Real GD assets imported locally by tools/import_gd_assets.py.
+# These are RobTop's copyrighted sprites/songs - never commit them.
+app/assets/gd/*
+!app/assets/gd/.gitkeep
