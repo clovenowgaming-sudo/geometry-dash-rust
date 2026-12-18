@@ -44,8 +44,23 @@ jobs:
       - name: Package .exe
         shell: pwsh
         run: |
-          Compress-Archive -Path target/release/neondash.exe `
-            -DestinationPath neon-dash-windows-x64.zip
+          # Ship an empty assets/gd folder next to the exe: dropping real GD
+          # assets there (tools/import_gd_assets.py output) makes the game
+          # use the original sprites/songs at runtime. Without it, the
+          # procedural artwork + synth loop are used.
+          New-Item -ItemType Directory -Force -Path dist/assets/gd | Out-Null
+          Copy-Item target/release/neondash.exe dist/neondash.exe
+          Copy-Item app/assets/gd/.gitkeep dist/assets/gd/.gitkeep
+          Set-Content -Path dist/README-ASSETS.txt -Value @(
+            'Optional: use the real Geometry Dash assets in this build:',
+            '1. On a PC with a GD assets folder (e.g. extracted GD install), run:',
+            '     python3 tools/import_gd_assets.py <gd-assets-folder>',
+            '   from a clone of the repo (needs python3 + Pillow).',
+            '2. Copy the generated app/assets/gd/* files into the assets/gd',
+            '   folder next to neondash.exe, then start the game.',
+            'Without them the game uses its built-in procedural art/music.'
+          )
+          Compress-Archive -Path dist/* -DestinationPath neon-dash-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: neon-dash-windows-x64

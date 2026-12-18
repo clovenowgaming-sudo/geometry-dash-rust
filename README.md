@@ -31,6 +31,10 @@ Actions) otomatis memakai artwork vektor prosedural + musik synth bawaan
 game-nya tetap bisa dimainkan penuh di mana saja. Untuk build lokal/Android
 dengan aset asli, jalankan script import dulu baru build.
 
+Di Windows, zip hasil build berisi folder `assets/gd/` kosong di sebelah
+`neondash.exe`: salin hasil import (`app/assets/gd/*`) ke folder itu dan
+game akan langsung memakai sprite/lagu GD asli saat dijalankan.
+
 ## Gamemode (9)
 
 | Mode | Cara main |
@@ -42,11 +46,24 @@ dengan aset asli, jalankan script import dulu baru build.
 | Wave | Hold = diagonal naik, lepas = diagonal turun |
 | Robot | Hold untuk charge lompatan, lepas untuk melompat sejauh charge-nya |
 | Spider | Tap untuk teleport ke permukaan seberangnya |
-| Swing Copter | Hold untuk naik, lepas untuk menyelam (lebih berat dari Ship) |
+| Swing Copter | Tap untuk membalik arah akselerasi (naik ↔ menyelam) |
 | Jetpack | Hold untuk thrust, karakter tetap tegak |
 
 Termasuk juga: portal antar-mode, yellow pad, yellow orb, practice mode
 (checkpoint otomatis), pause, retry cepat, dan progress % per level.
+
+Physics dikalibrasi ke GD 2.2 asli (terukur dari gameplay): cube lompat
+20.5 blk/s dengan gravitasi 95 blk/s² (apex 2.21 blok, airtime 0.43 dtk),
+ship akselerasi 58/45 vmax 12, UFO flap 12.5/g57, wave sudut ±40°, swing
+copter tap-to-flip, speed portal 8.372 / 10.386 / 12.914 blk/s.
+
+## Level Editor
+
+Dari menu utama klik **LEVEL EDITOR**: klik/drag untuk menaruh Block,
+Spike (atas/bawah), Portal mode apa saja (klik tombol PORTAL lagi untuk
+ganti mode), Pad, dan Orb; `A/D` atau tombol panah untuk scroll,
+**GROUND** membuat lantai, **SAVE** menyimpan ke `editor_level.txt`
+(di sebelah exe), **PLAY** langsung mencoba level buatanmu.
 
 ## Level bawaan
 

@@ -62,7 +62,7 @@ impl Mode {
             Mode::Wave => "hold = up-right, release = down-right",
             Mode::Robot => "hold to charge, release to jump",
             Mode::Spider => "tap to teleport to the opposite surface",
-            Mode::Swing => "hold to climb, release to dive",
+            Mode::Swing => "tap to flip swing direction",
             Mode::Jetpack => "hold to thrust",
         }
     }
@@ -113,6 +113,9 @@ pub struct Player {
     pub vy: f32,
     /// +1 normal gravity, -1 reversed.
     pub grav_dir: i32,
+    /// Swing Copter only: +1 accelerating away from gravity, -1 toward it.
+    /// Starts at -1 (diving/falling); every tap flips it.
+    pub swing_dir: i32,
     /// Degrees, counter-clockwise positive (y-up world).
     pub rotation: f32,
     pub grounded: bool,
@@ -133,6 +136,7 @@ impl Player {
             vx: 0.0,
             vy: 0.0,
             grav_dir: 1,
+            swing_dir: -1,
             rotation: 0.0,
             grounded: true,
             speed_factor: 1.0,
@@ -163,26 +167,31 @@ impl Default for Player {
     }
 }
 
-// Tuning constants (blocks/second, tuned so a cube jump is ~3 blocks high
-// and ~6-7 blocks long at 1x speed, like the original game).
-const CUBE_GRAVITY: f32 = 58.0;
-const CUBE_JUMP: f32 = 19.0;
-const SHIP_GRAVITY: f32 = 34.0;
-const SHIP_THRUST: f32 = 125.0;
-const BALL_GRAVITY: f32 = 60.0;
-const UFO_GRAVITY: f32 = 38.0;
-const UFO_FLAP: f32 = 12.0;
-const ROBOT_GRAVITY: f32 = 60.0;
-const ROBOT_JUMP_MIN: f32 = 10.5;
-const ROBOT_JUMP_MAX: f32 = 23.0;
+// Physics constants calibrated to real Geometry Dash at 1x speed, in
+// blocks/second (measured from GD 2.2 gameplay):
+//   cube jump: v0 20.5, g 95  -> apex 2.21 blocks, airtime 0.43 s
+//   ship: accel up 58 / gravity 45, vmax 12
+//   ball gravity 80, ufo flap 12.5 with g 57 (hop ~1.4 blocks)
+//   wave flies at atan(0.86) ~ 40 degrees, spider falls with cube gravity
+//   swing copter: tap flips acceleration direction, |a| 45, vmax 12
+// Horizontal speeds: slow 8.372, normal 10.386, fast 12.914 blocks/s.
+const CUBE_GRAVITY: f32 = 95.0;
+const CUBE_JUMP: f32 = 20.5;
+const SHIP_GRAVITY: f32 = 45.0;
+const SHIP_THRUST: f32 = 103.0; // added to gravity while holding: net +58
+const BALL_GRAVITY: f32 = 80.0;
+const UFO_GRAVITY: f32 = 57.0;
+const UFO_FLAP: f32 = 12.5;
+const ROBOT_GRAVITY: f32 = 95.0;
+const ROBOT_JUMP_MIN: f32 = 14.0;
+const ROBOT_JUMP_MAX: f32 = 26.0;
 const ROBOT_CHARGE_TIME: f32 = 0.30;
-const SPIDER_GRAVITY: f32 = 75.0;
-const SWING_GRAVITY: f32 = 52.0;
-const SWING_THRUST: f32 = 165.0;
-const JETPACK_GRAVITY: f32 = 30.0;
-const JETPACK_THRUST: f32 = 85.0;
-const PAD_POWER: f32 = 19.5;
-const ORB_POWER: f32 = 17.0;
+const SPIDER_GRAVITY: f32 = 95.0;
+const SWING_ACCEL: f32 = 45.0;
+const JETPACK_GRAVITY: f32 = 35.0;
+const JETPACK_THRUST: f32 = 90.0;
+const PAD_POWER: f32 = 24.5;
+const ORB_POWER: f32 = 21.0;
 const SUBSTEP: f32 = 1.0 / 240.0;
 
 fn clamp(v: f32, lo: f32, hi: f32) -> f32 {
@@ -202,7 +211,7 @@ pub fn step_player(p: &mut Player, level: &Level, input: Input, dt: f32, orbs_us
     }
 
     let speed = level.speed * p.speed_factor;
-    p.vx = if p.mode == Mode::Wave { speed * 0.78 } else { speed };
+    p.vx = speed;
 
     let mut axis = p.vy * g; // + = away from gravity surface
     let was_grounded = p.grounded;
@@ -222,7 +231,7 @@ pub fn step_player(p: &mut Player, level: &Level, input: Input, dt: f32, orbs_us
                     p.grounded = false;
                 }
             } else {
-                p.rotation -= g * 300.0 * dt;
+                p.rotation -= g * 420.0 * dt;
             }
         }
         Mode::Ship => {
@@ -230,8 +239,8 @@ pub fn step_player(p: &mut Player, level: &Level, input: Input, dt: f32, orbs_us
             if input.holding {
                 axis += SHIP_THRUST * dt;
             }
-            axis = clamp(axis, -9.5, 9.0);
-            p.rotation = clamp(axis * 4.0, -38.0, 38.0);
+            axis = clamp(axis, -12.0, 12.0);
+            p.rotation = clamp(axis * 3.2, -38.0, 38.0);
         }
         Mode::Ball => {
             axis -= BALL_GRAVITY * dt;
@@ -248,10 +257,10 @@ pub fn step_player(p: &mut Player, level: &Level, input: Input, dt: f32, orbs_us
                     // flip the icon instantly so the swap reads clearly.
                     p.rotation = if p.grav_dir == 1 { 0.0 } else { 180.0 };
                     g = p.grav_dir as f32;
-                    axis = 0.0;
+                    axis = 2.0; // small push away from the new surface
                 }
             } else {
-                p.rotation -= g * 300.0 * dt;
+                p.rotation -= g * 420.0 * dt;
             }
         }
         Mode::Ufo => {
@@ -265,9 +274,9 @@ pub fn step_player(p: &mut Player, level: &Level, input: Input, dt: f32, orbs_us
             p.rotation = clamp(axis * 2.2, -25.0, 25.0);
         }
         Mode::Wave => {
-            let comp = speed * 0.78;
+            let comp = speed * 0.86;
             axis = if input.holding { comp } else { -comp };
-            p.rotation = if input.holding { 45.0 * g } else { -45.0 * g };
+            p.rotation = if input.holding { 40.7 * g } else { -40.7 * g };
         }
         Mode::Robot => {
             axis -= ROBOT_GRAVITY * dt;
@@ -290,7 +299,7 @@ pub fn step_player(p: &mut Player, level: &Level, input: Input, dt: f32, orbs_us
                 }
             } else {
                 p.charge = 0.0;
-                p.rotation -= g * 260.0 * dt;
+                p.rotation -= g * 400.0 * dt;
             }
         }
         Mode::Spider => {
@@ -310,19 +319,21 @@ pub fn step_player(p: &mut Player, level: &Level, input: Input, dt: f32, orbs_us
             }
         }
         Mode::Swing => {
-            axis -= SWING_GRAVITY * dt;
-            if input.holding {
-                axis += SWING_THRUST * dt;
+            // GD Swing Copter: each tap flips the acceleration direction.
+            // Holding does not thrust by itself.
+            if input.pressed {
+                p.swing_dir = -p.swing_dir;
             }
-            axis = clamp(axis, -13.0, 11.0);
-            p.rotation = clamp(axis * 5.5, -75.0, 75.0);
+            axis += p.swing_dir as f32 * SWING_ACCEL * dt;
+            axis = clamp(axis, -12.0, 12.0);
+            p.rotation = clamp(axis * 5.0, -70.0, 70.0);
         }
         Mode::Jetpack => {
             axis -= JETPACK_GRAVITY * dt;
             if input.holding {
                 axis += JETPACK_THRUST * dt;
             }
-            axis = clamp(axis, -12.0, 8.5);
+            axis = clamp(axis, -12.0, 10.0);
             p.rotation = clamp(axis * 2.5, -28.0, 28.0);
         }
     }
@@ -503,6 +514,9 @@ fn apply_portal(p: &mut Player, mode: Mode, speed_factor: f32) {
         }
     }
     p.charge = 0.0;
+    if mode == Mode::Swing {
+        p.swing_dir = -1; // start diving, like entering a swing section in GD
+    }
     if matches!(mode, Mode::Cube | Mode::Robot) && p.grounded {
         p.snap_rotation();
     }
@@ -637,8 +651,8 @@ mod tests {
             peak = peak.max(g.player.y);
             if g.player.dead { panic!("cube died on flat ground"); }
         }
-        // jump apex ~0.45 + 19^2/(2*58) = ~3.55 centre height
-        assert!(peak > 3.0 && peak < 4.2, "peak {peak}");
+        // GD cube jump: apex 2.21 blocks above the feet -> centre ~2.66
+        assert!(peak > 2.3 && peak < 3.0, "peak {peak}");
         run(&mut g, 0.5, Input::idle());
         assert!(g.player.grounded, "cube should land");
     }
@@ -784,21 +798,39 @@ mod tests {
     }
 
     #[test]
-    fn swing_and_jetpack_rise_when_holding() {
-        for mode in [Mode::Swing, Mode::Jetpack] {
-            let mut b = LevelBuilder::new("Test", "Easy", 1, 10.37, 0);
-            b.ground(0, 80, 0);
-            b.ceiling(0, 80, 12);
-            b.portal(2, mode, 4.0);
-            let mut g = Game::new(b.build());
-            g.player.y = 2.0;
-            run(&mut g, 0.15, Input::idle());
-            assert_eq!(g.player.mode, mode);
-            let y0 = g.player.y;
-            run(&mut g, 0.5, Input::hold());
-            assert!(g.player.y > y0 + 1.5, "{mode:?} y {y0} -> {}", g.player.y);
-            assert!(!g.player.dead);
-        }
+    fn swing_tap_flips_and_jetpack_rises_when_holding() {
+        // Swing Copter (GD): tap flips the acceleration direction.
+        let mut b = LevelBuilder::new("Test", "Easy", 1, 10.37, 0);
+        b.ground(0, 80, 0);
+        b.ceiling(0, 80, 12);
+        b.portal(2, Mode::Swing, 4.0);
+        let mut g = Game::new(b.build());
+        g.player.y = 2.0;
+        run(&mut g, 0.15, Input::idle());
+        assert_eq!(g.player.mode, Mode::Swing);
+        let y0 = g.player.y;
+        g.step(Input::tap(), 1.0 / 60.0); // flip: now accelerating up
+        run(&mut g, 0.4, Input::idle());
+        assert!(g.player.y > y0 + 1.0, "swing after tap y {y0} -> {}", g.player.y);
+        let y1 = g.player.y;
+        g.step(Input::tap(), 1.0 / 60.0); // flip back: accelerating down
+        run(&mut g, 0.6, Input::idle());
+        assert!(g.player.y < y1 - 0.3, "swing after 2nd tap y {y1} -> {}", g.player.y);
+        assert!(!g.player.dead);
+
+        // Jetpack: holding thrusts upward.
+        let mut b = LevelBuilder::new("Test", "Easy", 1, 10.37, 0);
+        b.ground(0, 80, 0);
+        b.ceiling(0, 80, 12);
+        b.portal(2, Mode::Jetpack, 4.0);
+        let mut g = Game::new(b.build());
+        g.player.y = 2.0;
+        run(&mut g, 0.15, Input::idle());
+        assert_eq!(g.player.mode, Mode::Jetpack);
+        let y0 = g.player.y;
+        run(&mut g, 0.5, Input::hold());
+        assert!(g.player.y > y0 + 1.5, "jetpack y {y0} -> {}", g.player.y);
+        assert!(!g.player.dead);
     }
 
     #[test]

@@ -40,7 +40,7 @@ pub struct Level {
     pub name: &'static str,
     pub difficulty: &'static str,
     pub stars: u32,
-    /// Cruise speed in blocks/second at speed_factor 1 (GD "normal" ~10.37).
+    /// Cruise speed in blocks/second at speed_factor 1 (GD "normal" ~10.386).
     pub speed: f32,
     /// Theme index selecting the background palette in the app.
     pub theme: u32,
@@ -209,7 +209,7 @@ impl LevelBuilder {
 // ---------------------------------------------------------------------------
 
 pub fn level1() -> Level {
-    let mut b = LevelBuilder::new("Neon Madness", "Easy", 1, 10.37, 0);
+    let mut b = LevelBuilder::new("Neon Madness", "Easy", 1, 10.386, 0);
     // Cube intro: single/double spikes and a small staircase.
     b.ground(0, 38, 0);
     b.spike(7, 0);
@@ -242,7 +242,7 @@ pub fn level1() -> Level {
 }
 
 pub fn level2() -> Level {
-    let mut b = LevelBuilder::new("Pulse Runner", "Normal", 3, 10.37, 1);
+    let mut b = LevelBuilder::new("Pulse Runner", "Normal", 3, 10.386, 1);
     // Cube intro with a pad over a triple spike.
     b.ground(0, 58, 0);
     b.spike(8, 0);

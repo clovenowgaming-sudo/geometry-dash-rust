@@ -91,8 +91,27 @@ async fn tex_opt(path: &str) -> Option<Texture2D> {
     load_texture(path).await.ok()
 }
 
+/// Where to find the `assets/` folder at runtime, in priority order:
+/// next to the executable (downloaded builds: unzip and drop the imported
+/// GD assets into `assets/gd/` beside the .exe), then `app/assets` when
+/// running `cargo run` from the repo root, then `./assets`.
+fn pc_assets_folder() -> String {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let cand = dir.join("assets");
+            if cand.is_dir() {
+                return cand.to_string_lossy().into_owned();
+            }
+        }
+    }
+    if std::path::Path::new("app/assets").is_dir() {
+        return "app/assets".to_string();
+    }
+    "assets".to_string()
+}
+
 async fn load_gd_assets() -> GdAssets {
-    set_pc_assets_folder("assets");
+    set_pc_assets_folder(&pc_assets_folder());
     let portal_files = [
         "gd/portal_cube.png",
         "gd/portal_ship.png",
@@ -646,6 +665,188 @@ fn window_conf() -> Conf {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Level editor
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum EditorTool {
+    Block,
+    SpikeUp,
+    SpikeDown,
+    Portal,
+    Pad,
+    Orb,
+    Erase,
+}
+
+#[derive(Clone, Copy)]
+enum EditObj {
+    Block(i32, i32),
+    Spike(i32, i32, bool), // x, tile y, down
+    Portal(i32, i32, Mode),
+    Pad(i32, i32),
+    Orb(i32, i32),
+}
+
+fn obj_at(o: &EditObj, x: i32, y: i32) -> bool {
+    match *o {
+        EditObj::Block(bx, by) | EditObj::Pad(bx, by) | EditObj::Orb(bx, by) => bx == x && by == y,
+        EditObj::Spike(bx, by, _) => bx == x && by == y,
+        EditObj::Portal(bx, by, _) => bx == x && by == y,
+    }
+}
+
+fn apply_tool(objs: &mut Vec<EditObj>, tool: EditorTool, portal_mode: Mode, tile: (i32, i32)) {
+    let (x, y) = tile;
+    match tool {
+        EditorTool::Block => {
+            if !objs.iter().any(|o| matches!(o, EditObj::Block(bx, by) if *bx == x && *by == y)) {
+                objs.push(EditObj::Block(x, y));
+            }
+        }
+        EditorTool::SpikeUp => {
+            if !objs.iter().any(|o| matches!(o, EditObj::Spike(bx, by, false) if *bx == x && *by == y)) {
+                objs.retain(|o| !matches!(o, EditObj::Spike(bx, by, _) if *bx == x && *by == y));
+                objs.push(EditObj::Spike(x, y, false));
+            }
+        }
+        EditorTool::SpikeDown => {
+            if !objs.iter().any(|o| matches!(o, EditObj::Spike(bx, by, true) if *bx == x && *by == y)) {
+                objs.retain(|o| !matches!(o, EditObj::Spike(bx, by, _) if *bx == x && *by == y));
+                objs.push(EditObj::Spike(x, y, true));
+            }
+        }
+        EditorTool::Portal => {
+            objs.retain(|o| !obj_at(o, x, y) || !matches!(o, EditObj::Portal(_, _, _)));
+            if !objs.iter().any(|o| matches!(o, EditObj::Portal(bx, by, _) if *bx == x && *by == y)) {
+                objs.push(EditObj::Portal(x, y, portal_mode));
+            }
+        }
+        EditorTool::Pad => {
+            if !objs.iter().any(|o| matches!(o, EditObj::Pad(bx, by) if *bx == x && *by == y)) {
+                objs.push(EditObj::Pad(x, y));
+            }
+        }
+        EditorTool::Orb => {
+            if !objs.iter().any(|o| matches!(o, EditObj::Orb(bx, by) if *bx == x && *by == y)) {
+                objs.push(EditObj::Orb(x, y));
+            }
+        }
+        EditorTool::Erase => {
+            objs.retain(|o| !obj_at(o, x, y));
+        }
+    }
+}
+
+fn build_editor_level(objs: &[EditObj]) -> Level {
+    let mut solids: Vec<(i32, i32)> = Vec::new();
+    let mut spikes = Vec::new();
+    let mut portals = Vec::new();
+    let mut pads = Vec::new();
+    let mut orbs = Vec::new();
+    let mut max_x: i32 = 30;
+    for o in objs {
+        match *o {
+            EditObj::Block(x, y) => {
+                solids.push((x, y));
+                max_x = max_x.max(x);
+            }
+            EditObj::Spike(x, y, down) => {
+                spikes.push(neondash_core::Spike { x, y, down });
+                max_x = max_x.max(x);
+            }
+            EditObj::Portal(x, y, mode) => {
+                portals.push(neondash_core::Portal {
+                    x: x as f32 + 0.5,
+                    y_min: y as f32 - 5.5,
+                    y_max: y as f32 + 6.5,
+                    mode,
+                    speed_factor: 1.0,
+                });
+                max_x = max_x.max(x);
+            }
+            EditObj::Pad(x, y) => {
+                pads.push(neondash_core::Pad { x, y });
+                max_x = max_x.max(x);
+            }
+            EditObj::Orb(x, y) => {
+                orbs.push(neondash_core::Orb { x: x as f32 + 0.5, y: y as f32 + 0.5 });
+                max_x = max_x.max(x);
+            }
+        }
+    }
+    solids.sort_unstable();
+    solids.dedup();
+    Level {
+        name: "My Level",
+        difficulty: "Editor",
+        stars: 0,
+        speed: 10.386,
+        theme: 0,
+        solids,
+        spikes,
+        portals,
+        pads,
+        orbs,
+        end_x: (max_x + 10).max(40) as f32,
+        death_y: -7.0,
+        ceil_y: 26.0,
+    }
+}
+
+fn editor_save_path() -> std::path::PathBuf {
+    // next to the executable when possible, else the working directory
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            return dir.join("editor_level.txt");
+        }
+    }
+    std::path::PathBuf::from("editor_level.txt")
+}
+
+fn save_editor_level(objs: &[EditObj]) {
+    let mut out = String::new();
+    for o in objs {
+        match *o {
+            EditObj::Block(x, y) => out.push_str(&format!("B {x} {y}\n")),
+            EditObj::Spike(x, y, down) => out.push_str(&format!("S {x} {y} {}\n", if down { 1 } else { 0 })),
+            EditObj::Portal(x, y, m) => out.push_str(&format!("P {x} {y} {}\n", m.required_letter())),
+            EditObj::Pad(x, y) => out.push_str(&format!("A {x} {y}\n")),
+            EditObj::Orb(x, y) => out.push_str(&format!("O {x} {y}\n")),
+        }
+    }
+    let _ = std::fs::write(editor_save_path(), out);
+}
+
+fn load_editor_level() -> Vec<EditObj> {
+    let mut objs = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(editor_save_path()) {
+        for line in text.lines() {
+            let t: Vec<&str> = line.split_whitespace().collect();
+            if t.len() < 3 {
+                continue;
+            }
+            let (Ok(x), Ok(y)) = (t[1].parse::<i32>(), t[2].parse::<i32>()) else {
+                continue;
+            };
+            match t[0] {
+                "B" => objs.push(EditObj::Block(x, y)),
+                "S" => objs.push(EditObj::Spike(x, y, t.get(3).copied() == Some("1"))),
+                "P" => {
+                    let letter = t.get(3).and_then(|s| s.chars().next()).unwrap_or('C');
+                    let mode = ALL_MODES.iter().copied().find(|m| m.required_letter() == letter).unwrap_or(Mode::Cube);
+                    objs.push(EditObj::Portal(x, y, mode));
+                }
+                "A" => objs.push(EditObj::Pad(x, y)),
+                "O" => objs.push(EditObj::Orb(x, y)),
+                _ => {}
+            }
+        }
+    }
+    objs
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum PlayState {
     Running,
@@ -687,6 +888,13 @@ async fn main() {
     let mut trail: VecDeque<(f32, f32, Mode)> = VecDeque::new();
     let mut time: f32 = 0.0;
     let mut frame: u32 = 0;
+    // editor state
+    let mut editing = false;
+    let mut edit_objs: Vec<EditObj> = load_editor_level();
+    let mut edit_tool = EditorTool::Block;
+    let mut edit_portal_mode = Mode::Cube;
+    let mut edit_cam_x: f32 = 0.0;
+    let mut edit_last_tile: Option<(i32, i32)> = None;
 
     loop {
         let dt = get_frame_time().min(0.05);
@@ -697,6 +905,137 @@ async fn main() {
 
         // ------------------------------------------------ menu screen
         if !playing {
+            // ------------------------- level editor screen
+            if editing {
+                let e_view_h = 12.0f32;
+                let e_scale = sh / e_view_h;
+                let e_view_w = sw / e_scale;
+                if is_key_down(KeyCode::A) || is_key_down(KeyCode::Left) {
+                    edit_cam_x = (edit_cam_x - 18.0 * dt).max(0.0);
+                }
+                if is_key_down(KeyCode::D) || is_key_down(KeyCode::Right) {
+                    edit_cam_x += 18.0 * dt;
+                }
+                let e_cam_y = -3.0f32;
+                let e_cam = Cam { x: edit_cam_x, y: e_cam_y, scale: e_scale, view_w: e_view_w, view_h: e_view_h };
+                draw_background(0, &e_cam);
+                // grid
+                let gx1 = edit_cam_x.floor() as i32;
+                let gx2 = (edit_cam_x + e_view_w).ceil() as i32;
+                for gx in gx1..=gx2 {
+                    let a = w2s(&e_cam, gx as f32, e_cam_y);
+                    let b = w2s(&e_cam, gx as f32, e_cam_y + e_view_h);
+                    draw_line(a.x, a.y, b.x, b.y, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
+                }
+                for gy in -3..9 {
+                    let a = w2s(&e_cam, edit_cam_x, gy as f32);
+                    let b = w2s(&e_cam, edit_cam_x + e_view_w, gy as f32);
+                    draw_line(a.x, a.y, b.x, b.y, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
+                }
+                let lvl = build_editor_level(&edit_objs);
+                let orb_blank = vec![false; lvl.orbs.len()];
+                draw_world(&lvl, &e_cam, time, &orb_blank, &gd_assets);
+                // cursor tile
+                let (mx, my) = mouse_position();
+                let tile = (
+                    (edit_cam_x + mx / e_scale).floor() as i32,
+                    (e_cam_y + (sh - my) / e_scale).floor() as i32,
+                );
+                if my > 58.0 {
+                    let p = w2s(&e_cam, tile.0 as f32, tile.1 as f32 + 1.0);
+                    draw_rectangle(p.x, p.y, e_scale, e_scale, Color::new(1.0, 1.0, 1.0, 0.16));
+                    draw_rectangle_lines(p.x, p.y, e_scale, e_scale, 2.0, WHITE);
+                }
+                // painting (drag to paint multiple tiles)
+                let mouse_down = is_mouse_button_down(MouseButton::Left);
+                if mouse_down && my > 58.0 && edit_last_tile != Some(tile) {
+                    apply_tool(&mut edit_objs, edit_tool, edit_portal_mode, tile);
+                    edit_last_tile = Some(tile);
+                }
+                if !mouse_down {
+                    edit_last_tile = None;
+                }
+                // toolbar
+                draw_rectangle(0.0, 0.0, sw, 56.0, col(10, 12, 28));
+                let bw = (sw / 12.0 - 4.0).clamp(52.0, 118.0);
+                let tool_defs: [(&str, EditorTool); 7] = [
+                    ("BLOCK", EditorTool::Block),
+                    ("SPIKE^", EditorTool::SpikeUp),
+                    ("SPIKEv", EditorTool::SpikeDown),
+                    ("PORTAL", EditorTool::Portal),
+                    ("PAD", EditorTool::Pad),
+                    ("ORB", EditorTool::Orb),
+                    ("ERASE", EditorTool::Erase),
+                ];
+                for (i, (label, tool)) in tool_defs.iter().enumerate() {
+                    let x = 8.0 + i as f32 * (bw + 4.0);
+                    let lbl_owned;
+                    let lbl: &str = if *tool == EditorTool::Portal {
+                        lbl_owned = format!("{}>", edit_portal_mode.name().to_uppercase());
+                        &lbl_owned
+                    } else {
+                        label
+                    };
+                    if button(x, 8.0, bw, 40.0, lbl, 14.0, mode_color(edit_portal_mode)) {
+                        if *tool == EditorTool::Portal && edit_tool == EditorTool::Portal {
+                            let idx = mode_index(edit_portal_mode);
+                            edit_portal_mode = ALL_MODES[(idx + 1) % 9];
+                        } else {
+                            edit_tool = *tool;
+                        }
+                    }
+                    if edit_tool == *tool {
+                        draw_rectangle_lines(x, 8.0, bw, 40.0, 3.0, WHITE);
+                    }
+                }
+                let actions = ["GROUND", "CLEAR", "SAVE", "PLAY", "MENU"];
+                for (j, label) in actions.iter().enumerate() {
+                    let x = 8.0 + (7 + j) as f32 * (bw + 4.0);
+                    let accent = match *label {
+                        "PLAY" => col(90, 255, 150),
+                        "MENU" => col(255, 120, 120),
+                        _ => col(255, 200, 90),
+                    };
+                    if button(x, 8.0, bw, 40.0, label, 14.0, accent) {
+                        match *label {
+                            "GROUND" => {
+                                for gx in 0..90 {
+                                    if !edit_objs.iter().any(|o| matches!(o, EditObj::Block(bx, by) if *bx == gx && *by == -1)) {
+                                        edit_objs.push(EditObj::Block(gx, -1));
+                                    }
+                                }
+                            }
+                            "CLEAR" => edit_objs.clear(),
+                            "SAVE" => save_editor_level(&edit_objs),
+                            "PLAY" => {
+                                if !edit_objs.is_empty() {
+                                    current_level_idx = usize::MAX;
+                                    game = Some(Game::new(build_editor_level(&edit_objs)));
+                                    playing = true;
+                                    editing = false;
+                                    state = PlayState::Running;
+                                    attempts = 1;
+                                    checkpoint = None;
+                                    checkpoint_timer = 0.0;
+                                    particles.clear();
+                                    trail.clear();
+                                    grace = 0.15;
+                                    prev_holding_any = false;
+                                    snap_cam = true;
+                                    play_for_level(&synth_music, &gd_music, current_level_idx);
+                                }
+                            }
+                            _ => editing = false, // MENU
+                        }
+                    }
+                }
+                if edit_objs.is_empty() {
+                    draw_centered("Empty level - press GROUND for a floor, then build with BLOCK", sh * 0.45, 20.0, col(190, 210, 255));
+                }
+                draw_text("Click/drag: place - A/D or arrows: scroll - PORTAL button again: change mode - PLAY: test", 8.0, sh - 10.0, 15.0, col(170, 190, 225));
+                next_frame().await;
+                continue;
+            }
             let aspect = sw / sh.max(1.0);
             let view_h = if aspect >= 1.6 { 10.0 } else if aspect >= 1.2 { 12.0 } else { 16.0 };
             let scale = sh / view_h;
@@ -712,11 +1051,15 @@ async fn main() {
             let sub_size = (sw * 0.022).clamp(13.0, 24.0);
             draw_centered("GEOMETRY DASH REMAKE - RUST EDITION", sh * 0.30 + title_size * 0.62, sub_size, col(140, 220, 255));
 
-            // practice toggle
+            // practice toggle + level editor entry
             let pw = 250.0f32;
+            let py = sh * 0.30 + title_size * 0.62 + 16.0;
             let plabel = if practice { "PRACTICE: ON" } else { "PRACTICE: OFF" };
-            if button(sw * 0.5 - pw * 0.5, sh * 0.30 + title_size * 0.62 + 16.0, pw, 38.0, plabel, 18.0, col(90, 255, 140)) {
+            if button(sw * 0.5 - pw - 6.0, py, pw, 38.0, plabel, 18.0, col(90, 255, 140)) {
                 practice = !practice;
+            }
+            if button(sw * 0.5 + 6.0, py, pw, 38.0, "LEVEL EDITOR", 18.0, col(255, 170, 60)) {
+                editing = true;
             }
 
             // level cards
@@ -853,19 +1196,22 @@ async fn main() {
                     spawn_explosion(&mut particles, px, py, mode_color(g.player.mode), attempts.wrapping_mul(31) + frame);
                     stop_all_music(&synth_music, &gd_music);
                     if !practice {
-                        let li = levels.iter().position(|l| l.name == g.level.name).unwrap_or(0);
-                        if g.percent() > best[li] {
-                            best[li] = g.percent();
-                            store_best(&levels, &best);
+                        // editor levels are not in `levels`: no best-% for them
+                        if let Some(li) = levels.iter().position(|l| l.name == g.level.name) {
+                            if g.percent() > best[li] {
+                                best[li] = g.percent();
+                                store_best(&levels, &best);
+                            }
                         }
                     }
                 } else if g.is_complete() {
                     state = PlayState::Complete;
                     stop_all_music(&synth_music, &gd_music);
                     if !practice {
-                        let li = levels.iter().position(|l| l.name == g.level.name).unwrap_or(0);
-                        best[li] = 100;
-                        store_best(&levels, &best);
+                        if let Some(li) = levels.iter().position(|l| l.name == g.level.name) {
+                            best[li] = 100;
+                            store_best(&levels, &best);
+                        }
                     }
                     let g2 = g.clone();
                     spawn_explosion(&mut particles, g2.player.x, g2.player.y, col(255, 220, 80), 777);
