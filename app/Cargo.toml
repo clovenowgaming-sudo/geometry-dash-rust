@@ -11,7 +11,11 @@ neondash-core = { path = "../core" }
 
 # cargo-quad-apk (Android) - lihat https://macroquad.rs/articles/android
 [package.metadata.android]
-package = "com.neondash.rustgame"
+package_name = "com.neondash.rustgame"
+label = "Neon Dash"
+android_version = 34
+target_sdk_version = 34
+min_sdk_version = 26
 build_targets = ["aarch64-linux-android"]
 assets = "assets/"
 version_code = 1
